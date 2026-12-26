@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hasil Proses Perhitungan Metode WP</title>
+  <style>
+    :root {
+      --primary: #2563eb;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #1e293b;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --highlight: #fef9c3;
+    }
+
+    * {
+      box-sizing: border-box;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 1150px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    header h1 {
+      margin: 0 0 4px;
+      color: var(--primary);
+      font-size: 1.5rem;
+    }
+
+    header p {
+      margin: 0;
+      color: var(--muted);
+    }
+
+    .btn {
+      padding: 10px 18px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.92rem;
+      text-decoration: none;
+      display: inline-block;
+    }
+
+    .btn-back {
+      background: #e2e8f0;
+      color: var(--text);
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 22px;
+      margin-bottom: 20px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    }
+
+    .step-title {
+      margin-top: 22px;
+      margin-bottom: 8px;
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--primary);
+      border-left: 4px solid var(--primary);
+      padding-left: 10px;
+    }
+
+    .step-title:first-child {
+      margin-top: 0;
+    }
+
+    .formula-box {
+      background: #f1f5f9;
+      border-radius: 6px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+      font-size: 0.92rem;
+      line-height: 1.6;
+    }
+
+    .table-responsive {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 12px;
+    }
+
+    th, td {
+      border: 1px solid var(--border);
+      padding: 10px;
+      text-align: center;
+    }
+
+    th {
+      background-color: #f1f5f9;
+      font-weight: 600;
+    }
+
+    .text-left {
+      text-align: left;
+    }
+
+    .calc-line {
+      margin: 6px 0;
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 0.92rem;
+    }
+
+    .rank-1 {
+      background-color: var(--highlight);
+      font-weight: bold;
+    }
+
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1 id="pageTitle">Proses Perhitungan SPK</h1>
+        <p>Rincian langkah perhitungan metode Weighted Product (WP)</p>
+      </div>
+      <a href="index.html" class="btn btn-back">&larr; Ubah Data Mentah</a>
+    </header>
+
+    <div class="card">
+      <div id="wpPanel"></div>
+    </div>
+  </div>
+
+  <script>
+    window.onload = function () {
+      const raw = sessionStorage.getItem("spk_raw_data");
+      if (!raw) {
+        document.getElementById("wpPanel").innerHTML =
+          '<p>Data mentah belum tersedia. Silakan isi data di <a href="index.html">halaman input</a> terlebih dahulu.</p>';
+        return;
+      }
+
+      const { title, criteria, alternatives } = JSON.parse(raw);
+      document.getElementById("pageTitle").textContent = "Masalah: " + title;
+
+      renderWp(criteria, alternatives);
+    };
+
+    function fmt(num) {
+      return Number(num.toFixed(4)).toString();
+    }
+
+    function renderWp(criteria, alternatives) {
+      const totalWeight = criteria.reduce((s, c) => s + (parseFloat(c.weight) || 0), 0);
+      const normWeights = criteria.map(c => totalWeight > 0 ? (parseFloat(c.weight) || 0) / totalWeight : 0);
+      const signedWeights = criteria.map((c, j) => c.type === "benefit" ? normWeights[j] : -normWeights[j]);
+
+      // Vektor S
+      const sList = alternatives.map((alt, i) => {
+        let sVal = 1;
+        const factors = alt.values.map((rawVal, j) => {
+          const val = parseFloat(rawVal) || 0;
+          const safeVal = val <= 0 ? 0.0001 : val;
+          const p = signedWeights[j];
+          sVal *= Math.pow(safeVal, p);
+          return `(${safeVal}<sup>${fmt(p)}</sup>)`;
+        });
+        return {
+          code: "A" + (i + 1),
+          name: alt.name,
+          formula: factors.join(" "),
+          s: sVal
+        };
+      });
+
+      const totalS = sList.reduce((sum, item) => sum + item.s, 0);
+
+      // Vektor V
+      const vList = sList.map((item, i) => ({
+        ...item,
+        v: totalS > 0 ? item.s / totalS : 0
+      }));
+
+      const ranked = [...vList].sort((a, b) => b.v - a.v);
+
+      document.getElementById("wpPanel").innerHTML = `
+        <div class="step-title">1. Perbaikan Bobot Kriteria (W)</div>
+        <div class="formula-box">
+          <div><strong>Normalisasi Bobot:</strong> W<sub>j</sub> = Bobot<sub>j</sub> / &Sigma;Bobot (Total = ${fmt(totalWeight)})</div>
+          <div><strong>Pangkat WP (Benefit +, Cost -):</strong> [ ${signedWeights.map(w => fmt(w)).join(", ")} ]</div>
+        </div>
+
+        <div class="step-title">2. Perhitungan Vektor S</div>
+        <div class="formula-box">
+          ${sList.map((item, i) => `
+            <div class="calc-line">S<sub>${i + 1}</sub> (${item.name}) = ${item.formula} = <strong>${fmt(item.s)}</strong></div>
+          `).join("")}
+        </div>
+
+        <div class="step-title">3. Perhitungan Vektor V</div>
+        <div class="formula-box">
+          <div class="calc-line">&Sigma;S<sub>i</sub> = ${sList.map(x => fmt(x.s)).join(" + ")} = <strong>${fmt(totalS)}</strong></div>
+          <hr style="border:0; border-top:1px solid #cbd5e1; margin:8px 0;">
+          ${vList.map((item, i) => `
+            <div class="calc-line">V<sub>${i + 1}</sub> (${item.name}) = ${fmt(item.s)} / ${fmt(totalS)} = <strong>${fmt(item.v)}</strong></div>
+          `).join("")}
+        </div>
+
+        <div class="step-title">4. Ranking Akhir Metode WP</div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>Ranking</th>
+                <th>Kode</th>
+                <th>Alternatif</th>
+                <th>Vektor S</th>
+                <th>Vektor V</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${ranked.map((item, idx) => `
+                <tr class="${idx === 0 ? "rank-1" : ""}">
+                  <td>${idx + 1}</td>
+                  <td>${item.code}</td>
+                  <td>${item.name}</td>
+                  <td>${fmt(item.s)}</td>
+                  <td>${fmt(item.v)}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+  </script>
+</body>
+</html>
